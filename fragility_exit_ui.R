@@ -13,7 +13,7 @@ page_sidebar(
                     uiOutput("Income_note_ui"),
 
                    # hr(),
-                    radioButtons(inputId="Cutoff_type", label="Cut-off", choices=cutoff_choices, selected=default_cutoff),
+                    radioButtons(inputId="Cutoff_type", label="Fragility threshold", choices=cutoff_choices, selected=default_cutoff),
                     uiOutput("Cutoff_note_ui"),
                     # Grey out single radio options from the server (used to
                     # disable "Absolute" while "Annual" PCA is selected).
@@ -1271,12 +1271,12 @@ output$help_ui <- renderUI({
               " so a country's score can be compared across years."),
       tags$li(tags$b("Pooled 1971–2022: "),
               "the same, computed over 1971–2022 only. Years after 2022 are not shown.",
-              " Because an exit needs five years above the cut-off, the last exit that can be observed is 2018."),
+              " Because an exit needs five years above the threshold, the last exit that can be observed is 2018."),
       tags$li(tags$b("Annual: "),
               "the original method, one PCA per year, with each year's scores rescaled to [-2.5, 2.5] within that year.",
               " Scores show a country's position relative to other countries in the same year and are not comparable across years.")
     ),
-    h4("Cut-off"),
+    h4("Fragility threshold"),
     tags$ul(
       tags$li(tags$b("Relative (default): "),
               "the percentile thresholds (e.g. P30 and P35) are computed separately for every year,",
@@ -1287,7 +1287,7 @@ output$help_ui <- renderUI({
               " The absolute threshold differs slightly between the 1971–2025 and 1971–2022 periods.")
     ),
     h4("Fragility levels on the map"),
-    p("The map uses the three slider values as percentile cut-offs for the selected year (or for all years with an absolute cut-off):",
+    p("The map uses the three slider values as percentile thresholds for the selected year (or for all years with an absolute threshold):",
       " Very high fragility at or below the first value, High at or below the second, Medium at or below the third, Low above it.",
       " Until December 2026 the map placed each class one step higher (e.g. a setting of 15 behaved like 20); this has been corrected."),
     h4("Income group"),
