@@ -1262,6 +1262,11 @@ output$help_ui <- renderUI({
   div(
     class = "graphclass",
     style = "background-color: white; padding: 20px; border-radius: 6px;",
+    h3("Codebook and user guide"),
+    p("The full documentation of the tool (data sources, variables, method, event coding, all settings and outputs, version history) is in the ",
+      tags$a(href = "Fragility_Exit_Tool_Codebook_v2.pdf", target = "_blank",
+             tags$b("Fragility Exit Tool: Codebook and User Guide, version 2.0 (December 2026), PDF")),
+      "."),
     h3("About the settings"),
     h4("PCA standardization"),
     tags$ul(
