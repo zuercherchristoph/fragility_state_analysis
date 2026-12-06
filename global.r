@@ -32,6 +32,7 @@ source("./script/setting.R")
 source("./script/pca_fun.R")
 source("./script/drop_exit_func.R")
 source("./script/parameter.R")
+source("./script/standardization.R")
 
 
 # =============================================================================
@@ -54,6 +55,11 @@ FSI_map <- readRDS("./data/FSImap.rds") |>
 
 # Load the world map for downstream geographic visualization.
 map <- readRDS("./data/world_map.RDS")
+
+# World Bank income group for every country (ISO3 Code) and year 1971-2025,
+# built from the World Bank's historical classification (OGHIST). See
+# script/standardization.R (income_note) for how unclassified years are filled.
+Income_yearly <- readRDS("./data/IncomeGroupYearly.rds")
 
 
 # =============================================================================

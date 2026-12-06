@@ -6,12 +6,25 @@ page_sidebar(
                     selectInput(inputId="Data_input", label = "Input data", choices=datavariable, selected="VDemCY"),
                     selectInput(inputId="Year_input", label="Reference period", choices =YearList$WGI), 
                     selectInput(inputId="PCA_input", label="Input indicators",choices=PCA_Varlist$WGI, multiple = TRUE, selected=default_indicators$WGI),
+                    selectInput(inputId="PCA_standardization", label="PCA standardization", choices=standardization_choices, selected=default_standardization),
                     #hr(),
                     selectInput(inputId="Country_select_type", label="Country group", choices=geo_group),
                     selectInput(inputId="Country_select", label="Selected country", choices=Map_data$WGI$`Country.Territory`, selected =Map_data$WGI$`Country.Territory`[1] , width="100%"),
+                    uiOutput("Income_note_ui"),
 
                    # hr(),
-                    radioButtons(inputId="Percentile_type", label="Percentile type", choices=c("Fixed","Varying"), selected="Varying", inline = TRUE),
+                    radioButtons(inputId="Cutoff_type", label="Cut-off", choices=cutoff_choices, selected=default_cutoff),
+                    uiOutput("Cutoff_note_ui"),
+                    # Grey out single radio options from the server (used to
+                    # disable "Absolute" while "Annual" PCA is selected).
+                    tags$script(HTML("
+                      Shiny.addCustomMessageHandler('toggleRadioOption', function(msg) {
+                        var el = document.querySelector('input[name=\"' + msg.id + '\"][value=\"' + msg.value + '\"]');
+                        if (!el) return;
+                        el.disabled = msg.disabled;
+                        var lab = el.closest('label') || el.parentElement;
+                        if (lab) lab.style.opacity = msg.disabled ? 0.4 : 1;
+                      });")),
                     radioButtons(inputId="Index_type", label="Type of indicators", choices = c("Raw", "Composite"), selected="Composite", inline=TRUE),
                     selectInput(inputId="Output_indicator", label="Output indicator", choices=outputvariable, selected=default_output_indicator),
                     sliderInput(input="Percentile_Value", label="Sucess threshold (percentiles)", min=min(Yearlydata$Percent), max=max(Yearlydata$Percent), value=c(30,35), dragRange = TRUE, sep="",step=5, width="100%" ),
@@ -94,6 +107,69 @@ InputYear <- reactive({
   return(temp)
 })
 
+# Years shown under the selected PCA standardization ("Pooled 1971-2022"
+# hides years after 2022).
+WindowYear <- reactive({
+  window_years(InputYear(), input$PCA_standardization)
+})
+
+# Effective cut-off type. A single absolute threshold is not meaningful on
+# composite scores rescaled each year, so "Annual" + Composite always uses
+# relative (year-specific) cut-offs.
+absolute_locked <- reactive({
+  identical(input$PCA_standardization, "annual") && identical(input$Index_type, "Composite")
+})
+cutoff_absolute <- reactive({
+  identical(input$Cutoff_type, "absolute") && !absolute_locked()
+})
+
+observe({
+  locked <- absolute_locked()
+  if (locked && identical(isolate(input$Cutoff_type), "absolute")) {
+    updateRadioButtons(session = session, inputId = "Cutoff_type", selected = "relative")
+  }
+  session$sendCustomMessage("toggleRadioOption",
+                            list(id = "Cutoff_type", value = "absolute", disabled = locked))
+})
+
+output$Cutoff_note_ui <- renderUI({
+  msg <- if (absolute_locked()) {
+    "Absolute is not available with Annual PCA: annual scores are rescaled every year and cannot be compared across years."
+  } else if (cutoff_absolute()) {
+    paste0("One threshold computed over all country-years ", min(WindowYear()), "–", max(WindowYear()), " and applied to every year.")
+  } else {
+    "Thresholds computed separately for each year (e.g. the worst 30% of countries in that year)."
+  }
+  helpText(style = "color: #cccccc !important;", msg)
+})
+
+output$Income_note_ui <- renderUI({
+  req(input$Country_select_type == "Income.group")
+  helpText(style = "color: #cccccc !important;", income_note)
+})
+
+# Year-specific World Bank income group for the selected year
+mapdata_year <- reactive({
+  map_for_year(mapdata(), Income_yearly, input$Year_input)
+})
+
+# Choices for "Selected country" given the grouping
+group_choices <- function(type) {
+  if (identical(type, "Income.group")) {
+    sort(unique(Income_yearly$Income.group))
+  } else {
+    sort(unique(mapdata()[[type]]))
+  }
+}
+
+observeEvent(input$PCA_standardization, {
+  yrs <- WindowYear()
+  updateSelectInput(session = session,
+                    inputId = "Year_input",
+                    choices = yrs,
+                    selected = keep_or_default(input$Year_input, yrs, yrs[1]))
+}, ignoreInit = TRUE)
+
 InputPACVar <- reactive({
   temp <- PCA_Varlist[[input$Data_input]]
   return(temp)
@@ -121,12 +197,12 @@ observeEvent(input$PCA_input, {
 
 observeEvent(input$Data_input, {
   #Criterium_Value
-  country <- sort(mapdata()[input$Country_select_type][, 1])
+  country <- group_choices(input$Country_select_type)
 
   #print(unlist(country))
   updateSelectInput(session = session,
                     inputId = "Year_input",
-                    choices = InputYear())
+                    choices = WindowYear())
   # Preferred default indicators for this source (falls back to its first 3
   # variables for any source without an explicit preference, e.g. FSI).
   preferred_selected <- default_indicators[[input$Data_input]]
@@ -149,7 +225,7 @@ observeEvent(input$Data_input, {
     session = session,
     inputId = "Criterium_Value",
     min = 1,
-    max = length(InputYear())
+    max = length(WindowYear())
   )
   updateSelectInput(session = session,
                     inputId = "Country_select",
@@ -201,7 +277,7 @@ observeEvent(input$Index_type, {
 })
 
 observeEvent(input$Country_select_type, {
-  country <- sort(mapdata()[input$Country_select_type][, 1])
+  country <- group_choices(input$Country_select_type)
   updateSelectInput(session = session,
                     inputId = "Country_select",
                     choices = country)
@@ -380,33 +456,10 @@ fragility_data_func<-reactive({
 
 Percoutputdata_func<-reactive({
   selectcol<-c("Country.Territory", "Year", input$Output_indicator)
-
   temp<-PCA_reactive_df()
-  
-
   temp<-temp[["ind"]]|>as_tibble()|>
     select(all_of(selectcol))
-  
-  date_range<-tibble(Year=seq(from=min(temp$Year), to=max(temp$Year), by=1))
-  if(input$Percentile_type=="Fixed"){
-    per_df<-temp|>ungroup()|>
-      summarise(Perfunc(get(input$Output_indicator)))
-    res_df<-date_range|>group_by(Year)|>summarise(per_df)|>
-      mutate(Indicator=input$Output_indicator)|>
-      relocate(Indicator, Year)
-  }
-  
-  # else{
-  #   res_df<-temp|>group_by(Year)|>summarise(Perfunc(get(input$Output_indicator)))|>
-  #     mutate(Indicator=input$Output_indicator)|>
-  #     relocate(Indicator, Year)
-  # }
-  if(input$Percentile_type=="Varying"){
-      res_df<-temp|>group_by(Year)|>summarise(Perfunc(get(input$Output_indicator)))|>
-        mutate(Indicator=input$Output_indicator)|>
-        relocate(Indicator, Year)
-  }
-
+  res_df<-percentile_table(temp, input$Output_indicator, absolute = cutoff_absolute())
   return(res_df|>
            ungroup())
 })
@@ -439,11 +492,14 @@ PCA_reactive_df <- reactive({
     # print(head(indexdata()))
     # print(input$PCA_input)
     # print(InputYear())
-    temp <- PCA_pooled_func(
+    # Annual: one PCA per year (original). Pooled: one PCA over all
+    # country-years of the window (see script/standardization.R).
+    temp <- run_pca(
       data = indexdata(),
-      Yearrange = InputYear(),
+      years = InputYear(),
       pcavar = input$PCA_input,
-      countryvar = "Country.Territory"
+      mode = input$PCA_standardization,
+      reverse_vars = reverse_coded_vars
     )
     
     return(temp)
@@ -474,15 +530,10 @@ Percentile_func <- reactive({
   
   percent <- as.numeric(input$Percentile_Value) / 100
   
-  if (input$Percentile_type == "Fixed") {
-    percent_df <- temp |> reframe(quantile_func(value, probs = percent), .groups = "drop")
-    percent_df <- tibble(Year = InputYear()) |> group_by(Year) |> reframe(percent_df, .groups = "drop")
-  }
-  if (input$Percentile_type == "Varying") {
-    percent_df <- temp |> group_by(Year) |> reframe(quantile_func(value, probs =
-                                                                    percent), .groups = "drop")
-    
-  }
+  # Relative: cut-off lines per year. Absolute: one line over all
+  # country-years in the window.
+  percent_df <- cutoff_lines(temp, probs = percent, absolute = cutoff_absolute(),
+                             years = sort(unique(temp$Year)))
   result$source_df <- temp
   result$percent_df <- percent_df
   return(result)
@@ -491,7 +542,7 @@ Percentile_func <- reactive({
 
 
 success_grouping <- reactive({
-  mapdf <- mapdata()
+  mapdf <- mapdata_year()
   temp <- PCA_reactive_df()
   temp <- temp[["ind"]] |> as_tibble() |>
     gather(key = "Index",
@@ -506,53 +557,19 @@ success_grouping <- reactive({
     temp <- temp |> mutate(value = -value)
   }
 
+  # Map classes use exactly the slider percentiles: Very high <= first
+  # slider, High <= second, Medium <= third, Low above. (Before Dec 2026 the
+  # app counted P5..P95 cut-offs exceeded, which shifted every class up by
+  # one step, e.g. "15" behaved like P20.)
+  per_temp <- map_classes(
+    temp,
+    year = as.numeric(input$Year_input),
+    pcts = c(input$Medium_Treshold, input$High_Treshold, input$Very_High_Treshold),
+    absolute = cutoff_absolute()
+  )
 
-
-  MT <- Yearlydata |>
-    dplyr::filter(Percent == as.numeric(input$Medium_Treshold)) |>
-    pull(Inter)
-
-  HT <- Yearlydata |>
-    dplyr::filter(Percent == as.numeric(input$High_Treshold)) |>
-    pull(Inter)
-  
-
-  
-  VHT <- Yearlydata |>
-    dplyr::filter(Percent == as.numeric(input$Very_High_Treshold)) |>
-    pull(Inter)
-  
-
-  
-  
-  #print(MT); print(HT);print(VHT)
-  percent <- seq(5, 95, by = 5) / 100
-  percent_df <- temp |> 
-    group_by(Year) |> 
-    reframe(quantile_func(value, probs = percent), .groups = "drop")
-  
-  per_temp <- inner_join(temp, percent_df, 
-                         by = "Year",relationship = "many-to-many") |>
-    dplyr::filter(Year == input$Year_input) |> group_by(`Country.Territory`) |>
-    summarise(
-      proba = mean((value - Percent_value) > 0, na.rm = TRUE),
-      Indicator = mean(value, na.rm = TRUE),
-      .groups = "drop"
-    )
-  
-  
-  per_temp <- per_temp |>
-    mutate(Success_group = ifelse(proba > VHT, 4,
-                                  ifelse(proba > HT, 3, 
-                                         ifelse(proba > MT, 2, 1)))) |>
-    select(c(`Country.Territory`, Success_group, Indicator))
-  
   tempmap <- left_join(per_temp, mapdf, by = "Country.Territory")
   return(tempmap)
-  # }
-  
-  
-  
 })
 #---------------------------- Graphics ---------------------------
 
@@ -672,11 +689,21 @@ output$TrendGraph <- renderHighchart({
       geo_variable <- c("Code", "Country.Territory", input$Country_select_type)
     
     
-    mapdf <- mapdata() |> select(all_of(geo_variable))
-    
     source_df <- result$source_df
-    
-    source_df <- left_join(source_df, mapdf, by = "Country.Territory") |>
+
+    if (input$Country_select_type == "Income.group") {
+      # Income group of each year (World Bank historical classification)
+      mapdf <- mapdata() |> select(all_of(c("Code", "Country.Territory")))
+      source_df <- source_df |>
+        left_join(mapdf, by = "Country.Territory") |>
+        left_join(Income_yearly |> select(Code, Year, Income.group),
+                  by = c("Code", "Year"))
+    } else {
+      mapdf <- mapdata() |> select(all_of(geo_variable))
+      source_df <- left_join(source_df, mapdf, by = "Country.Territory")
+    }
+
+    source_df <- source_df |>
       group_by(across(all_of(
         c("Year", input$Country_select_type)
       )
@@ -970,32 +997,14 @@ exitdrop_func <- reactive({
   #|>
   # filter(Year<=as.numeric(input$Year_input))
   
-  if (input$Percentile_type == "Fixed") {
-    temp <- temp |> mutate(
-      Lower = quantile(key, probs = as.numeric(input$Percentile_Value[1]) / 100),
-      Upper = quantile(key, probs = as.numeric(input$Percentile_Value[2]) /
-                         100),
-      below_start_p = ifelse(key <= Lower, 1, 0),
-      below_exit_p = ifelse(key < Upper, 1, 0),
-      above_exit_p = ifelse(key > Upper, 1, 0)
-    ) |>
-      group_by(Country) |> arrange(Year, .by_group = T) |>
-      mutate(period = 1:n())
-  }#else{
-  if (input$Percentile_type == "Varying") {
-    temp <- temp |> group_by(Year) |> mutate(
-      Lower = quantile(key, probs = as.numeric(input$Percentile_Value[1]) / 100),
-      Upper = quantile(key, probs = as.numeric(input$Percentile_Value[2]) /
-                         100),
-      below_start_p = ifelse(key <= Lower, 1, 0),
-      below_exit_p = ifelse(key < Upper, 1, 0),
-      above_exit_p = ifelse(key > Upper, 1, 0)
-    ) |>
-      group_by(Country) |> arrange(Year, .by_group = T) |>
-      mutate(period = 1:n())
-  }
-  #}
-  
+  # Relative: percentiles of each year. Absolute: percentiles of all
+  # country-years in the window.
+  temp <- flag_fragility(
+    temp,
+    probs = as.numeric(input$Percentile_Value) / 100,
+    absolute = cutoff_absolute()
+  )
+
   temp<-temp |> rename(year = Year)|>ungroup()
   
 
@@ -1207,24 +1216,8 @@ output$Percoutputdata <- renderDataTable({
     temp <- temp[["ind"]] |> as_tibble() |>
       select(all_of(selectcol))
     
-    date_range <- tibble(Year = seq(
-      from = min(temp$Year),
-      to = max(temp$Year),
-      by = 1
-    ))
-    if (input$Percentile_type == "Fixed") {
-      per_df <- temp |> ungroup() |>
-        summarise(Perfunc(get(input$Output_indicator)))
-      res_df <- date_range |> group_by(Year) |> summarise(per_df) |>
-        mutate(Indicator = input$Output_indicator) |>
-        relocate(Indicator, Year)
-    }
-    if (input$Percentile_type == "Varying") {
-      res_df <- temp |> group_by(Year) |> summarise(Perfunc(get(input$Output_indicator))) |>
-        mutate(Indicator = input$Output_indicator) |>
-        relocate(Indicator, Year)
-    }
-    
+    res_df <- percentile_table(temp, input$Output_indicator, absolute = cutoff_absolute())
+
     datatable(
       res_df ,
       rownames = FALSE,
@@ -1255,4 +1248,44 @@ output$Percoutputdata <- renderDataTable({
       formatRound(colnames(res_df)[-c(1, 2)], 3)
   }, error = function(e) {
   })
+})
+
+
+# ---------------------------- Help / About ----------------------------------
+output$help_ui <- renderUI({
+  div(
+    class = "graphclass",
+    style = "background-color: white; padding: 20px; border-radius: 6px;",
+    h3("About the settings"),
+    h4("PCA standardization"),
+    tags$ul(
+      tags$li(tags$b("Pooled 1971–2025 (default): "),
+              "one principal component analysis over all country-years from 1971 to 2025.",
+              " The indicators are standardized once over the whole period and the first component is rescaled once to [-2.5, 2.5],",
+              " so a country's score can be compared across years."),
+      tags$li(tags$b("Pooled 1971–2022: "),
+              "the same, computed over 1971–2022 only. Years after 2022 are not shown.",
+              " Because an exit needs five years above the cut-off, the last exit that can be observed is 2018."),
+      tags$li(tags$b("Annual: "),
+              "the original method, one PCA per year, with each year's scores rescaled to [-2.5, 2.5] within that year.",
+              " Scores show a country's position relative to other countries in the same year and are not comparable across years.")
+    ),
+    h4("Cut-off"),
+    tags$ul(
+      tags$li(tags$b("Relative (default): "),
+              "the percentile thresholds (e.g. P30 and P35) are computed separately for every year,",
+              " so a country is fragile if it is among the worst 30% of that year."),
+      tags$li(tags$b("Absolute: "),
+              "one threshold computed over all country-years in the selected period and applied to every year.",
+              " Not available with Annual PCA, because annual scores are rescaled each year.",
+              " The absolute threshold differs slightly between the 1971–2025 and 1971–2022 periods.")
+    ),
+    h4("Fragility levels on the map"),
+    p("The map uses the three slider values as percentile cut-offs for the selected year (or for all years with an absolute cut-off):",
+      " Very high fragility at or below the first value, High at or below the second, Medium at or below the third, Low above it.",
+      " Until December 2026 the map placed each class one step higher (e.g. a setting of 15 behaved like 20); this has been corrected."),
+    h4("Income group"),
+    p(income_note),
+    p("Source: The World Bank, Historical classification by income (OGHIST), World Development Indicators, CC BY 4.0.")
+  )
 })
