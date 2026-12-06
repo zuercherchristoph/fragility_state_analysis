@@ -23,6 +23,14 @@ ui <- page_navbar(
   nav_panel(
     title = "Help",
     uiOutput("help_ui")
+  ),
+  nav_item(
+    tags$a(
+      class = "nav-link",
+      href = "Fragility_Exit_Tool_Codebook_v2.pdf",
+      target = "_blank",
+      "Codebook (PDF)"
+    )
   )
 )
 
