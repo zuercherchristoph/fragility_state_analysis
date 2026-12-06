@@ -162,13 +162,18 @@ group_choices <- function(type) {
   }
 }
 
+# The first value of PCA_standardization arrives when the sidebar is rendered;
+# the Data_input observer already sets the year list then, so only react to
+# later changes (otherwise a stale initial year would be kept).
+std_seen <- reactiveVal(FALSE)
 observeEvent(input$PCA_standardization, {
+  if (!std_seen()) { std_seen(TRUE); return() }
   yrs <- WindowYear()
   updateSelectInput(session = session,
                     inputId = "Year_input",
                     choices = yrs,
-                    selected = keep_or_default(input$Year_input, yrs, yrs[1]))
-}, ignoreInit = TRUE)
+                    selected = keep_or_default(input$Year_input, yrs, max(yrs)))
+})
 
 InputPACVar <- reactive({
   temp <- PCA_Varlist[[input$Data_input]]
@@ -202,7 +207,8 @@ observeEvent(input$Data_input, {
   #print(unlist(country))
   updateSelectInput(session = session,
                     inputId = "Year_input",
-                    choices = WindowYear())
+                    choices = WindowYear(),
+                    selected = WindowYear()[1])
   # Preferred default indicators for this source (falls back to its first 3
   # variables for any source without an explicit preference, e.g. FSI).
   preferred_selected <- default_indicators[[input$Data_input]]
